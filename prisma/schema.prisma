@@ -1,0 +1,698 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// Enums
+enum AccountType {
+  PERSONAL
+  BUSINESS
+}
+
+enum UserRole {
+  OWNER
+  ADMIN
+  HOST
+  FINANCE
+  SUPPORT
+}
+
+enum ListingType {
+  EVENT
+  CLASS
+  WORKSHOP
+  RENTAL
+  SERVICE
+  VENUE
+  EXPERIENCE
+}
+
+enum ListingStatus {
+  DRAFT
+  PUBLISHED
+  CANCELLED
+  COMPLETED
+}
+
+enum BookingStatus {
+  PENDING
+  CONFIRMED
+  CANCELLED
+  COMPLETED
+  REFUNDED
+  NO_SHOW
+}
+
+enum PaymentStatus {
+  PENDING
+  PROCESSING
+  SUCCEEDED
+  FAILED
+  CANCELLED
+  REFUNDED
+}
+
+enum MessageType {
+  TEXT
+  IMAGE
+  FILE
+  SYSTEM
+  POLL
+}
+
+enum NotificationType {
+  BOOKING_CONFIRMATION
+  BOOKING_REMINDER
+  BOOKING_CANCELLED
+  LISTING_APPROVED
+  LISTING_REJECTED
+  MESSAGE_RECEIVED
+  REVIEW_RECEIVED
+  PAYMENT_RECEIVED
+  REFUND_ISSUED
+  SYSTEM_ANNOUNCEMENT
+}
+
+enum ReportType {
+  SPAM
+  INAPPROPRIATE_CONTENT
+  HARASSMENT
+  FRAUD
+  COPYRIGHT
+  OTHER
+}
+
+enum RecurrenceType {
+  DAILY
+  WEEKLY
+  MONTHLY
+  YEARLY
+  CUSTOM
+}
+
+// Core Models
+model User {
+  id                String      @id @default(cuid())
+  email             String      @unique
+  emailVerified     DateTime?
+  password          String?     // For credential-based auth
+  name              String?
+  image             String?
+  phone             String?
+  dateOfBirth       DateTime?
+  bio               String?
+  location          String?
+  timezone          String      @default("UTC")
+  accountType       AccountType @default(PERSONAL)
+  isVerified        Boolean     @default(false)
+  isBlocked         Boolean     @default(false)
+  lastActiveAt      DateTime    @default(now())
+  stripeAccountId   String?     @unique
+  stripeCustomerId  String?     @unique
+  twoFactorEnabled  Boolean     @default(false)
+  twoFactorSecret   String?
+  
+  // Relationships
+  accounts          Account[]
+  sessions          Session[]
+  businessProfile   BusinessProfile?
+  ownedBusinesses   BusinessMember[] @relation("BusinessOwner")
+  businessMemberships BusinessMember[] @relation("BusinessMemberUser")
+  
+  createdListings   Listing[]   @relation("ListingCreator")
+  bookings          Booking[]
+  reviews           Review[]    @relation("ReviewAuthor")
+  receivedReviews   Review[]    @relation("ReviewTarget")
+  
+  sentMessages      Message[]   @relation("MessageSender")
+  messageParticipants MessageParticipant[]
+  
+  notifications     Notification[]
+  reportsMade       Report[]    @relation("ReportMade")
+  reportsReceived   Report[]    @relation("ReportReceived")
+  
+  favorites         Favorite[]
+  eventAttendances  EventAttendance[]
+  
+  // Referral system
+  referralCode      String?     @unique
+  referredBy        String?
+  referredUsers     User[]      @relation("UserReferrals")
+  referrer          User?       @relation("UserReferrals", fields: [referredBy], references: [id])
+  
+  createdAt         DateTime    @default(now())
+  updatedAt         DateTime    @updatedAt
+
+  @@map("users")
+}
+
+model Account {
+  id                String  @id @default(cuid())
+  userId            String  @map("user_id")
+  type              String
+  provider          String
+  providerAccountId String  @map("provider_account_id")
+  refresh_token     String? @db.Text
+  access_token      String? @db.Text
+  expires_at        Int?
+  token_type        String?
+  scope             String?
+  id_token          String? @db.Text
+  session_state     String?
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([provider, providerAccountId])
+  @@map("accounts")
+}
+
+model Session {
+  id           String   @id @default(cuid())
+  sessionToken String   @unique @map("session_token")
+  userId       String   @map("user_id")
+  expires      DateTime
+  user         User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("sessions")
+}
+
+model VerificationToken {
+  identifier String
+  token      String
+  expires    DateTime
+
+  @@unique([identifier, token])
+  @@map("verification_tokens")
+}
+
+model BusinessProfile {
+  id              String  @id @default(cuid())
+  userId          String  @unique @map("user_id")
+  businessName    String
+  businessType    String?
+  taxId           String?
+  address         String?
+  city            String?
+  state           String?
+  zipCode         String?
+  country         String  @default("US")
+  website         String?
+  description     String?
+  logo            String?
+  coverImage      String?
+  socialLinks     Json?   // {instagram: "", facebook: "", twitter: ""}
+  isVerified      Boolean @default(false)
+  
+  user            User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  members         BusinessMember[]
+  listings        Listing[]
+  
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  @@map("business_profiles")
+}
+
+model BusinessMember {
+  id             String   @id @default(cuid())
+  businessId     String   @map("business_id")
+  userId         String   @map("user_id")
+  role           UserRole @default(HOST)
+  permissions    Json?    // Custom permissions object
+  isActive       Boolean  @default(true)
+  invitedBy      String?  @map("invited_by")
+  
+  business       BusinessProfile @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  user           User     @relation("BusinessMemberUser", fields: [userId], references: [id], onDelete: Cascade)
+  inviter        User?    @relation("BusinessOwner", fields: [invitedBy], references: [id])
+  
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  @@unique([businessId, userId])
+  @@map("business_members")
+}
+
+model Category {
+  id          String    @id @default(cuid())
+  name        String    @unique
+  slug        String    @unique
+  description String?
+  icon        String?
+  color       String?
+  isActive    Boolean   @default(true)
+  sortOrder   Int       @default(0)
+  parentId    String?   @map("parent_id")
+  
+  parent      Category? @relation("CategoryHierarchy", fields: [parentId], references: [id])
+  children    Category[] @relation("CategoryHierarchy")
+  listings    ListingCategory[]
+  
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  @@map("categories")
+}
+
+model Listing {
+  id                String        @id @default(cuid())
+  title             String
+  slug              String        @unique
+  description       String
+  shortDescription  String?
+  type              ListingType
+  status            ListingStatus @default(DRAFT)
+  
+  // Creator/Business
+  creatorId         String        @map("creator_id")
+  businessId        String?       @map("business_id")
+  
+  // Location
+  address           String?
+  city              String?
+  state             String?
+  zipCode           String?
+  country           String?
+  latitude          Float?
+  longitude         Float?
+  isOnline          Boolean       @default(false)
+  onlineUrl         String?
+  
+  // Scheduling
+  startDate         DateTime
+  endDate           DateTime?
+  duration          Int?          // in minutes
+  isRecurring       Boolean       @default(false)
+  recurrenceRule    Json?         // RRULE or custom recurrence data
+  timeSlots         Json?         // Available time slots for classes/services
+  blackoutDates     DateTime[]    // Dates when not available
+  
+  // Capacity
+  capacity          Int?
+  minAttendees      Int?          @default(1)
+  maxAttendees      Int?
+  allowWaitlist     Boolean       @default(true)
+  
+  // Pricing
+  isFree            Boolean       @default(false)
+  basePrice         Float?
+  currency          String        @default("USD")
+  pricingTiers      Json?         // [{name: "Early Bird", price: 50, validUntil: "2024-01-01"}]
+  requiresDeposit   Boolean       @default(false)
+  depositAmount     Float?
+  
+  // Media
+  images            String[]      @default([])
+  videos            String[]      @default([])
+  documents         String[]      @default([])
+  
+  // Additional Info
+  tags              String[]      @default([])
+  requirements      String?       // Age, skill level, equipment, etc.
+  includes          String?       // What's included in the price
+  cancellationPolicy String?
+  refundPolicy      String?
+  additionalInfo    String?
+  faqs              Json?         // [{question: "", answer: ""}]
+  
+  // Features
+  hasParking        Boolean       @default(false)
+  isAccessible      Boolean       @default(false)
+  allowsPhotos      Boolean       @default(true)
+  providesEquipment Boolean       @default(false)
+  
+  // SEO
+  metaTitle         String?
+  metaDescription   String?
+  
+  // Analytics
+  viewCount         Int           @default(0)
+  shareCount        Int           @default(0)
+  bookingCount      Int           @default(0)
+  
+  // Moderation
+  isApproved        Boolean       @default(false)
+  approvedAt        DateTime?
+  approvedBy        String?
+  rejectionReason   String?
+  
+  // Relationships
+  creator           User          @relation("ListingCreator", fields: [creatorId], references: [id])
+  business          BusinessProfile? @relation(fields: [businessId], references: [id])
+  
+  categories        ListingCategory[]
+  bookings          Booking[]
+  reviews           Review[]
+  messages          MessageThread[]
+  favorites         Favorite[]
+  attendances       EventAttendance[]
+  promoCodes        PromoCode[]
+  
+  createdAt         DateTime      @default(now())
+  updatedAt         DateTime      @updatedAt
+
+  @@map("listings")
+}
+
+model ListingCategory {
+  id         String   @id @default(cuid())
+  listingId  String   @map("listing_id")
+  categoryId String   @map("category_id")
+  
+  listing    Listing  @relation(fields: [listingId], references: [id], onDelete: Cascade)
+  category   Category @relation(fields: [categoryId], references: [id], onDelete: Cascade)
+  
+  createdAt  DateTime @default(now())
+
+  @@unique([listingId, categoryId])
+  @@map("listing_categories")
+}
+
+model Booking {
+  id              String        @id @default(cuid())
+  listingId       String        @map("listing_id")
+  userId          String        @map("user_id")
+  status          BookingStatus @default(PENDING)
+  
+  // Attendance details
+  attendeeCount   Int           @default(1)
+  attendeeInfo    Json?         // [{name: "", email: "", phone: ""}]
+  
+  // Pricing
+  baseAmount      Float
+  discountAmount  Float         @default(0)
+  taxAmount       Float         @default(0)
+  feeAmount       Float         @default(0) // Platform fee
+  totalAmount     Float
+  currency        String        @default("USD")
+  
+  // Payment
+  stripePaymentIntentId String?
+  paidAt          DateTime?
+  refundedAt      DateTime?
+  refundAmount    Float?
+  
+  // Dates
+  selectedDate    DateTime?     // For recurring events
+  selectedTimeSlot Json?        // For time-slotted bookings
+  
+  // Communication
+  confirmationSent Boolean      @default(false)
+  reminderSent    Boolean       @default(false)
+  
+  // Special requests
+  specialRequests String?
+  promoCodeId     String?       @map("promo_code_id")
+  
+  // Check-in
+  checkedInAt     DateTime?
+  checkInCode     String?       @unique
+  
+  // Relationships
+  listing         Listing       @relation(fields: [listingId], references: [id])
+  user            User          @relation(fields: [userId], references: [id])
+  promoCode       PromoCode?    @relation(fields: [promoCodeId], references: [id])
+  payments        Payment[]
+  
+  createdAt       DateTime      @default(now())
+  updatedAt       DateTime      @updatedAt
+
+  @@map("bookings")
+}
+
+model Payment {
+  id                    String        @id @default(cuid())
+  bookingId             String        @map("booking_id")
+  stripePaymentIntentId String        @unique
+  amount                Float
+  currency              String        @default("USD")
+  status                PaymentStatus @default(PENDING)
+  
+  // Stripe Connect
+  applicationFee        Float?        // Platform fee
+  transferAmount        Float?        // Amount transferred to host
+  transferId            String?       // Stripe transfer ID
+  
+  // Refunds
+  refundAmount          Float?
+  refundReason          String?
+  refundedAt            DateTime?
+  
+  // Metadata
+  metadata              Json?
+  
+  booking               Booking       @relation(fields: [bookingId], references: [id])
+  
+  createdAt             DateTime      @default(now())
+  updatedAt             DateTime      @updatedAt
+
+  @@map("payments")
+}
+
+model PromoCode {
+  id              String    @id @default(cuid())
+  code            String    @unique
+  description     String?
+  discountType    String    // "PERCENTAGE" | "FIXED_AMOUNT"
+  discountValue   Float
+  minAmount       Float?    // Minimum order amount
+  maxDiscount     Float?    // Maximum discount for percentage codes
+  
+  // Usage limits
+  usageLimit      Int?      // Total usage limit
+  usageCount      Int       @default(0)
+  perUserLimit    Int?      // Usage limit per user
+  
+  // Validity
+  validFrom       DateTime
+  validUntil      DateTime
+  isActive        Boolean   @default(true)
+  
+  // Scope
+  applicableListings String[] @default([]) // Empty = applies to all
+  
+  // Relationships
+  listings        Listing[]
+  bookings        Booking[]
+  
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+
+  @@map("promo_codes")
+}
+
+model Review {
+  id          String   @id @default(cuid())
+  listingId   String?  @map("listing_id")
+  authorId    String   @map("author_id")
+  targetId    String   @map("target_id") // Can be listing creator or attendee
+  
+  rating      Float    // 1-5 stars
+  title       String?
+  content     String
+  images      String[] @default([])
+  
+  // Moderation
+  isApproved  Boolean  @default(true)
+  isHidden    Boolean  @default(false)
+  
+  // Helpful votes
+  helpfulCount Int     @default(0)
+  
+  listing     Listing? @relation(fields: [listingId], references: [id])
+  author      User     @relation("ReviewAuthor", fields: [authorId], references: [id])
+  target      User     @relation("ReviewTarget", fields: [targetId], references: [id])
+  
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@map("reviews")
+}
+
+model MessageThread {
+  id           String    @id @default(cuid())
+  type         String    // "DIRECT" | "GROUP" | "LISTING"
+  name         String?   // For group chats
+  listingId    String?   @map("listing_id")
+  isActive     Boolean   @default(true)
+  
+  listing      Listing?  @relation(fields: [listingId], references: [id])
+  participants MessageParticipant[]
+  messages     Message[]
+  
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+
+  @@map("message_threads")
+}
+
+model MessageParticipant {
+  id               String        @id @default(cuid())
+  threadId         String        @map("thread_id")
+  userId           String        @map("user_id")
+  role             String?       @default("MEMBER") // "ADMIN" | "MEMBER"
+  joinedAt         DateTime      @default(now())
+  lastReadAt       DateTime      @default(now())
+  isActive         Boolean       @default(true)
+  
+  thread           MessageThread @relation(fields: [threadId], references: [id], onDelete: Cascade)
+  user             User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  
+  @@unique([threadId, userId])
+  @@map("message_participants")
+}
+
+model Message {
+  id            String      @id @default(cuid())
+  threadId      String      @map("thread_id")
+  senderId      String      @map("sender_id")
+  type          MessageType @default(TEXT)
+  content       String?
+  attachments   String[]    @default([])
+  metadata      Json?       // For polls, system messages, etc.
+  
+  // Reactions
+  reactions     Json?       // {emoji: [userIds]}
+  
+  // Moderation
+  isEdited      Boolean     @default(false)
+  editedAt      DateTime?
+  isDeleted     Boolean     @default(false)
+  deletedAt     DateTime?
+  
+  thread        MessageThread @relation(fields: [threadId], references: [id], onDelete: Cascade)
+  sender        User        @relation("MessageSender", fields: [senderId], references: [id])
+  
+  createdAt     DateTime    @default(now())
+  updatedAt     DateTime    @updatedAt
+
+  @@map("messages")
+}
+
+model Notification {
+  id          String           @id @default(cuid())
+  userId      String           @map("user_id")
+  type        NotificationType
+  title       String
+  content     String
+  data        Json?            // Additional data for the notification
+  
+  // Delivery
+  isRead      Boolean          @default(false)
+  readAt      DateTime?
+  isSent      Boolean          @default(false)
+  sentAt      DateTime?
+  
+  // Channels
+  emailSent   Boolean          @default(false)
+  pushSent    Boolean          @default(false)
+  
+  user        User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  
+  createdAt   DateTime         @default(now())
+  updatedAt   DateTime         @updatedAt
+
+  @@map("notifications")
+}
+
+model Favorite {
+  id        String   @id @default(cuid())
+  userId    String   @map("user_id")
+  listingId String   @map("listing_id")
+  
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  listing   Listing  @relation(fields: [listingId], references: [id], onDelete: Cascade)
+  
+  createdAt DateTime @default(now())
+
+  @@unique([userId, listingId])
+  @@map("favorites")
+}
+
+model EventAttendance {
+  id         String   @id @default(cuid())
+  userId     String   @map("user_id")
+  listingId  String   @map("listing_id")
+  attendedAt DateTime @default(now())
+  
+  user       User     @relation(fields: [userId], references: [id])
+  listing    Listing  @relation(fields: [listingId], references: [id])
+  
+  createdAt  DateTime @default(now())
+
+  @@unique([userId, listingId])
+  @@map("event_attendances")
+}
+
+model Report {
+  id            String     @id @default(cuid())
+  reporterId    String     @map("reporter_id")
+  reportedId    String     @map("reported_id")
+  type          ReportType
+  reason        String
+  description   String?
+  evidence      String[]   @default([]) // Screenshots, URLs, etc.
+  
+  // Processing
+  status        String     @default("PENDING") // "PENDING" | "REVIEWING" | "RESOLVED" | "DISMISSED"
+  resolution    String?
+  resolvedBy    String?
+  resolvedAt    DateTime?
+  
+  reporter      User       @relation("ReportMade", fields: [reporterId], references: [id])
+  reported      User       @relation("ReportReceived", fields: [reportedId], references: [id])
+  
+  createdAt     DateTime   @default(now())
+  updatedAt     DateTime   @updatedAt
+
+  @@map("reports")
+}
+
+// Additional utility models
+model SearchLog {
+  id        String   @id @default(cuid())
+  userId    String?  @map("user_id")
+  query     String
+  filters   Json?
+  results   Int      @default(0)
+  clickedId String?  @map("clicked_id")
+  
+  createdAt DateTime @default(now())
+
+  @@map("search_logs")
+}
+
+model SystemSetting {
+  id          String   @id @default(cuid())
+  key         String   @unique
+  value       String
+  type        String   @default("STRING") // "STRING" | "NUMBER" | "BOOLEAN" | "JSON"
+  description String?
+  isPublic    Boolean  @default(false)
+  
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@map("system_settings")
+}
+
+model AuditLog {
+  id          String   @id @default(cuid())
+  userId      String?  @map("user_id")
+  action      String
+  resource    String
+  resourceId  String?  @map("resource_id")
+  oldValues   Json?
+  newValues   Json?
+  metadata    Json?
+  ipAddress   String?
+  userAgent   String?
+  
+  createdAt   DateTime @default(now())
+
+  @@map("audit_logs")
+}
